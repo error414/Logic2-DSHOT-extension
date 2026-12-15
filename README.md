@@ -68,8 +68,13 @@ xattr -d com.apple.quarantine libDShotAnalyzer-macos-universal.so
 - **Sample rate:** use at least 8× the bit rate, 10× for bidirectional DShot. For DShot600 that is 6 MS/s as a minimum; 12 MS/s or more is better.
 - **Protocol has to match the signal:** normal DShot idles low, bidirectional DShot idles high. With the wrong setting nothing meaningful is decoded.
 - **Bubble text depends on zoom:** when a frame is too narrow only the value is shown. Zoom in to see the full description with the checksum result.
-- **Damaged frames:** a frame with broken timing is not shown, only a red error marker is placed at its start.
+- **Bit markers:** every bit is marked with `0` / `1`. The telemetry request bit is marked with an arrow instead: up when set, down when clear.
+- **Damaged frames:** a frame with broken timing is not shown. The bits decoded so far keep their markers and a red error marker is placed at the bit where the timing broke.
 
 ## Building from source
 
 See [dev/README.md](dev/README.md).
+
+## License
+
+[MIT](LICENSE)

@@ -17,6 +17,9 @@ namespace
     const double MIN_PERIOD = 0.7;
     const double MAX_PERIOD = 1.3;
 
+    // Position of the telemetry request bit in the command frame (0 = first transmitted bit).
+    const U32 TELEMETRY_REQUEST_BIT = 11;
+
     // The answer of the ESC has to start within this time after the end of the command frame.
     const double TELEMETRY_WINDOW_S = 2.0 * DShot::TELEMETRY_GAP_S;
 
@@ -97,9 +100,6 @@ void DShotAnalyzer::WorkerThread()
 
         if( !DecodeCommandFrame( start_sample ) )
         {
-            mResults->AddMarker( start_sample, AnalyzerResults::ErrorX, mSettings.mInputChannel );
-            mResults->CommitResults();
-            ReportProgress( mSerial->GetSampleNumber() );
             CheckIfThreadShouldExit();
             continue;
         }
@@ -119,51 +119,99 @@ bool DShotAnalyzer::DecodeCommandFrame( U64 start_sample )
     Channel& channel = mSettings.mInputChannel;
     const double threshold = mSamplesPerBit * DShot::BIT_THRESHOLD;
 
-    U16 value = 0;
     U64 bit_start = start_sample;
     U64 bit_starts[ DShot::COMMAND_BITS ];
+    bool bits[ DShot::COMMAND_BITS ];
+    U32 bit_count = 0;
+    bool failed = false;
+    U64 error_sample = 0; // where the signal stopped looking like a command frame
 
-    for( U32 i = 0; i < DShot::COMMAND_BITS; ++i )
+    while( bit_count < DShot::COMMAND_BITS )
     {
         // Trailing edge: the pulse is always shorter than a bit period.
         if( !mSerial->WouldAdvancingCauseTransition( ToSamples( mSamplesPerBit ) ) )
-            return false;
+        {
+            failed = true;
+            error_sample = bit_start;
+            break;
+        }
         mSerial->AdvanceToNextEdge();
         U64 trailing_edge = mSerial->GetSampleNumber();
         mIdleSince = trailing_edge;
 
         double pulse = double( trailing_edge - bit_start );
         if( pulse < mSamplesPerBit * MIN_PULSE )
-            return false;
+        {
+            failed = true;
+            error_sample = bit_start;
+            break;
+        }
 
-        value = U16( ( value << 1 ) | ( pulse > threshold ? 1 : 0 ) );
-        bit_starts[ i ] = bit_start;
+        bit_starts[ bit_count ] = bit_start;
+        bits[ bit_count ] = pulse > threshold;
+        bit_count++;
 
-        if( i + 1 == DShot::COMMAND_BITS )
+        if( bit_count == DShot::COMMAND_BITS )
             break;
 
         // Leading edge of the next bit
         U64 latest = bit_start + ToSamples( mSamplesPerBit * MAX_PERIOD );
         if( latest <= trailing_edge || !mSerial->WouldAdvancingCauseTransition( U32( latest - trailing_edge ) ) )
-            return false;
+        {
+            // The frame ended early: mark the place where the next bit should have started.
+            failed = true;
+            error_sample = bit_start + ToSamples( mSamplesPerBit );
+            if( error_sample > mSerial->GetSampleNumber() )
+                mSerial->AdvanceToAbsPosition( error_sample );
+            else
+                error_sample = mSerial->GetSampleNumber();
+            break;
+        }
         mSerial->AdvanceToNextEdge();
         U64 next_start = mSerial->GetSampleNumber();
         if( double( next_start - bit_start ) < mSamplesPerBit * MIN_PERIOD )
-            return false;
+        {
+            failed = true;
+            error_sample = next_start;
+            break;
+        }
         bit_start = next_start;
     }
 
     // The frame nominally ends one bit period after the start of the last bit.
     U64 end_sample = bit_start + ToSamples( mSamplesPerBit ) - 1;
-    if( end_sample < mIdleSince )
-        end_sample = mIdleSince;
-    if( end_sample > mSerial->GetSampleNumber() )
-        mSerial->AdvanceToAbsPosition( end_sample );
-
-    for( U32 i = 0; i < DShot::COMMAND_BITS; ++i )
+    if( !failed )
     {
-        bool one = ( ( value >> ( DShot::COMMAND_BITS - 1 - i ) ) & 1 ) != 0;
-        mResults->AddMarker( bit_starts[ i ] + U64( threshold ), one ? AnalyzerResults::One : AnalyzerResults::Zero, channel );
+        if( end_sample < mIdleSince )
+            end_sample = mIdleSince;
+        if( end_sample > mSerial->GetSampleNumber() )
+            mSerial->AdvanceToAbsPosition( end_sample );
+    }
+
+    // Bit markers, also for the bits decoded before an error. The telemetry request bit gets an arrow.
+    U16 value = 0;
+    for( U32 i = 0; i < bit_count; ++i )
+    {
+        value = U16( ( value << 1 ) | ( bits[ i ] ? 1 : 0 ) );
+
+        U64 position = bit_starts[ i ] + U64( threshold );
+        if( failed && position >= error_sample )
+            continue;
+
+        AnalyzerResults::MarkerType marker;
+        if( i == TELEMETRY_REQUEST_BIT )
+            marker = bits[ i ] ? AnalyzerResults::UpArrow : AnalyzerResults::DownArrow;
+        else
+            marker = bits[ i ] ? AnalyzerResults::One : AnalyzerResults::Zero;
+        mResults->AddMarker( position, marker, channel );
+    }
+
+    if( failed )
+    {
+        mResults->AddMarker( error_sample, AnalyzerResults::ErrorX, channel );
+        mResults->CommitResults();
+        ReportProgress( mSerial->GetSampleNumber() );
+        return false;
     }
 
     const U16 data12 = U16( value >> 4 );

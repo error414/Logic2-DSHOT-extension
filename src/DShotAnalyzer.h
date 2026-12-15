@@ -24,7 +24,7 @@ class ANALYZER_EXPORT DShotAnalyzer : public Analyzer2
     virtual bool NeedsRerun();
 
   protected:
-    // Returns false when the signal did not look like a command frame (nothing is reported then).
+    // Returns false when the signal did not look like a command frame (only markers are added then).
     bool DecodeCommandFrame( U64 start_sample );
     void DecodeTelemetryFrame( U64 start_sample );
     static U32 ToSamples( double samples );
