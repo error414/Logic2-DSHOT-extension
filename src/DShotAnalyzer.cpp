@@ -3,6 +3,7 @@
 
 #include <AnalyzerChannelData.h>
 #include <cmath>
+#include <cstdio>
 
 namespace
 {
@@ -18,6 +19,15 @@ namespace
 
     // The answer of the ESC has to start within this time after the end of the command frame.
     const double TELEMETRY_WINDOW_S = 2.0 * DShot::TELEMETRY_GAP_S;
+
+    // Logic 2 shows integer columns in the selected radix (hex by default). Physical values are sent as
+    // text, so that they are always decimal.
+    void AddDecimal( FrameV2& frame, const char* key, U32 value )
+    {
+        char text[ 16 ];
+        snprintf( text, sizeof( text ), "%u", value );
+        frame.AddString( key, text );
+    }
 }
 
 DShotAnalyzer::DShotAnalyzer()
@@ -175,7 +185,7 @@ bool DShotAnalyzer::DecodeCommandFrame( U64 start_sample )
     const bool is_throttle = throttle >= DShot::THROTTLE_MIN;
     const char* command_name = is_throttle ? 0 : DShot::CommandName( throttle );
     frame_v2.AddString( "kind", is_throttle ? "throttle" : "command" );
-    frame_v2.AddInteger( "value", throttle );
+    AddDecimal( frame_v2, "value", throttle );
     if( command_name != 0 )
         frame_v2.AddString( "command", command_name );
     frame_v2.AddBoolean( "telemetry_request", telemetry_request );
@@ -289,9 +299,9 @@ void DShotAnalyzer::DecodeTelemetryFrame( U64 start_sample )
         frame_v2.AddString( "kind", DShot::TelemetryKindName( telemetry.kind ) );
         if( telemetry.kind == DShot::TELEM_ERPM )
         {
-            frame_v2.AddInteger( "erpm", telemetry.erpm );
-            frame_v2.AddInteger( "rpm", telemetry.erpm * 2 / mSettings.mMotorPoles );
-            frame_v2.AddInteger( "period_us", telemetry.period_us );
+            AddDecimal( frame_v2, "erpm", telemetry.erpm );
+            AddDecimal( frame_v2, "rpm", telemetry.erpm * 2 / mSettings.mMotorPoles );
+            AddDecimal( frame_v2, "period_us", telemetry.period_us );
         }
         else
         {

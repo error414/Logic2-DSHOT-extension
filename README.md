@@ -1,68 +1,75 @@
-# DShot analyzér pro Saleae Logic 2
+# DShot low level analyzer for Saleae Logic 2
 
-Low level analyzér (C++, Saleae Analyzer SDK) pro dekódování protokolu DShot včetně obousměrné varianty (bidirectional DShot).
+A protocol analyzer plugin for the [Saleae Logic 2](https://www.saleae.com/pages/downloads) software that decodes **DShot**, the digital protocol used between a flight controller and the ESCs of a drone. It also decodes **bidirectional DShot**, where the ESC answers with RPM telemetry on the same wire.
 
-## Co umí
+![DShot frames decoded in Logic 2](assets/logic2-example.png)
 
-- DShot150, DShot300, DShot600 a DShot1200
-- příkazový rámec FC → ESC: plyn (48–2047), speciální příkazy 0–47 včetně názvů, telemetry request bit, kontrola CRC
-- bidirectional DShot: invertovaný signál, invertované CRC a odpověď ESC na stejném vodiči (21 bitů GCR, 5/4 bitové rychlosti)
-  - eRPM, perioda v µs a přepočet na mechanické RPM podle počtu pólů motoru
-  - Extended DShot Telemetry (EDT): teplota, napětí, proud, debug, stress level, status
-- datová tabulka (FrameV2), bubliny nad signálem, značky jednotlivých bitů, export do CSV
-- generátor simulačních dat (demo režim bez připojeného analyzátoru)
+It is a low level analyzer (a native library), so it is installed by pointing Logic 2 to the downloaded file, not through the extension marketplace.
 
-## Nastavení
+## Features
 
-| Položka | Význam |
+- DShot150, DShot300, DShot600 and DShot1200
+- Command frames from the flight controller:
+  - throttle value (48–2047) with percentage
+  - special commands 0–47 with their names (`MOTOR_STOP`, `BEEP1`, `SPIN_DIRECTION_REVERSED`, ...)
+  - telemetry request bit
+  - checksum verification
+- Bidirectional DShot:
+  - inverted signal and inverted checksum
+  - the answer of the ESC (21 bit GCR frame) decoded to eRPM, period and mechanical RPM
+  - Extended DShot Telemetry (EDT): temperature, voltage, current, debug, stress level and status frames
+- Bubbles above the signal including `CRC: pass` / `CRC: failed`, frames with a bad checksum are highlighted
+- Markers for the individual bits, data table and CSV export
+- Simulation data, so the analyzer can be tried without any hardware
+
+## Installation
+
+1. Download the file for your system from the [latest release](../../releases/latest):
+
+   | System | File |
+   | --- | --- |
+   | Windows | `DShotAnalyzer-windows-x64.dll` |
+   | Linux | `libDShotAnalyzer-linux-x64.so` |
+   | macOS (Apple Silicon and Intel) | `libDShotAnalyzer-macos-universal.so` |
+
+2. Put it into a directory of its own, for example `Documents/SaleaeAnalyzers`.
+3. In Logic 2 open **Edit → Settings** (**Preferences** on macOS).
+4. Under **Custom Low Level Analyzers** select that directory.
+
+   ![Custom Low Level Analyzers in the Logic 2 settings](assets/logic2-settings.png)
+
+5. Restart Logic 2.
+6. Open the **Analyzers** panel, press **+** and pick **DShot** from the list.
+
+   ![DShot in the list of analyzers](assets/logic2-settings-2.png)
+
+7. Select the channel, bit rate and protocol (see [Settings](#settings)) and press **Save**.
+
+   ![DShot analyzer settings](assets/logic2-settings-3.png)
+
+On macOS the downloaded file may be blocked because it is not signed. If the analyzer does not show up, remove the quarantine flag and restart Logic 2:
+
+```
+xattr -d com.apple.quarantine libDShotAnalyzer-macos-universal.so
+```
+
+## Settings
+
+| Setting | Meaning |
 | --- | --- |
-| DShot | kanál se signálem |
-| Bit rate | DShot150 / 300 / 600 / 1200 |
-| Protocol | `DShot (normal)` nebo `Bidirectional DShot` |
-| Decode Extended DShot Telemetry | interpretovat EDT rámce (jen bidirectional) |
-| Motor poles | počet pólů motoru pro přepočet eRPM → RPM (jen bidirectional) |
+| DShot | Channel with the signal |
+| Bit rate | DShot150 / 300 / 600 / 1200, has to match the flight controller |
+| Protocol | `DShot (normal)` or `Bidirectional DShot` |
+| Decode Extended DShot Telemetry (EDT) | Interpret temperature / voltage / current / status frames (bidirectional only) |
+| Motor poles | Number of magnet poles of the motor, used to convert eRPM to RPM (bidirectional only) |
 
-Vzorkovací frekvence by měla být alespoň 8× (bidirectional 10×) vyšší než bitová rychlost, tedy např. pro DShot600 minimálně 6 MS/s, lépe 12 MS/s a více.
+## Usage notes
 
-## Překlad
+- **Sample rate:** use at least 8× the bit rate, 10× for bidirectional DShot. For DShot600 that is 6 MS/s as a minimum; 12 MS/s or more is better.
+- **Protocol has to match the signal:** normal DShot idles low, bidirectional DShot idles high. With the wrong setting nothing meaningful is decoded.
+- **Bubble text depends on zoom:** when a frame is too narrow only the value is shown. Zoom in to see the full description with the checksum result.
+- **Damaged frames:** a frame with broken timing is not shown, only a red error marker is placed at its start.
 
-Potřeba je CMake 3.13+, git a C++ překladač. SDK se stáhne při konfiguraci automaticky.
+## Building from source
 
-Windows (Visual Studio / Build Tools):
-
-```
-cmake -B build -A x64
-cmake --build build --config Release
-```
-
-Výsledek: `build\Analyzers\Release\DShotAnalyzer.dll`
-
-Linux / macOS:
-
-```
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-```
-
-Výsledek: `build/Analyzers/libDShotAnalyzer.so` (na obou systémech)
-
-## Release (GitHub Actions)
-
-Workflow `.github/workflows/release.yml` se spustí při každé změně větve `master`, přeloží analyzér pro všechny tři systémy a vytvoří GitHub release se soubory:
-
-- `DShotAnalyzer-windows-x64.dll`
-- `libDShotAnalyzer-linux-x64.so`
-- `libDShotAnalyzer-macos-universal.so` (Apple Silicon i Intel)
-
-Verze release je tag na sestavovaném commitu, a pokud žádný nemá, zkrácený hash commitu. Aby se tag použil, musí být na GitHubu dřív než commit nebo zároveň s ním:
-
-```
-git tag v1.0.0
-git push origin master v1.0.0
-```
-
-## Instalace do Logic 2
-
-1. V Logic 2 otevřít **Edit → Settings** (Preferences).
-2. V položce **Custom Low Level Analyzers** vybrat adresář s přeloženou knihovnou (`build\Analyzers\Release`).
-3. Restartovat Logic 2. Analyzér se objeví v seznamu analyzérů pod názvem **DShot**.
+See [dev/README.md](dev/README.md).
