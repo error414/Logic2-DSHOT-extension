@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -B build -A x64
+          cmake --build build --config Release
+      - name: Collect
+        run: |
+          mkdir dist
+          cp build/Analyzers/Release/DShotAnalyzer.dll dist/DShotAnalyzer-windows-x64.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    # Oldest available runner, so that the library also loads on systems with an older glibc.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Collect
+        run: |
+          mkdir dist
+          cp build/Analyzers/libDShotAnalyzer.so dist/libDShotAnalyzer-linux-x64.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        # The SDK cannot be linked as a universal binary directly: build each architecture and merge them.
+        run: |
+          for arch in arm64 x86_64; do
+            cmake -B build/$arch -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=$arch -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            cmake --build build/$arch
+          done
+      - name: Collect
+        run: |
+          mkdir dist
+          lipo -create \
+            build/arm64/Analyzers/libDShotAnalyzer.so \
+            build/x86_64/Analyzers/libDShotAnalyzer.so \
+            -output dist/libDShotAnalyzer-macos-universal.so
+          lipo -info dist/libDShotAnalyzer-macos-universal.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags are needed to find the version
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Determine version
+        id: version
+        # A tag on the built commit, otherwise the short commit hash. Tags created by earlier
+        # hash-named releases are ignored.
+        run: |
+          short=$(git rev-parse --short HEAD)
+          version=$(git tag --points-at HEAD --sort=-version:refname | grep -vx "$short" | head -n 1 || true)
+          if [ -z "$version" ]; then
+            version=$short
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ls -l dist
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            gh release upload "$VERSION" dist/* --clobber
+          else
+            gh release create "$VERSION" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "DShot Analyzer $VERSION" \
+              --generate-notes
+          fi
